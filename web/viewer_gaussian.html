@@ -185,7 +185,7 @@
 
         <div class="control-row">
             <div class="control-group action-control">
-                <button id="save3d" title="Render the final picture at full quality from this camera, with these 3D settings, into WanGP's outputs folder (formats chosen in the panel)">Save Final Picture</button>
+                <button id="save3d" title="Render the final picture at full quality from this camera, in the Display mode chosen above (anaglyph, side by side, cross-eyed, or mono: a normal picture), with these 3D settings, into WanGP's outputs folder">Save Final Picture</button>
                 <button id="screenshot" title="Save what is on screen (anaglyph, side by side or mono, at the viewer's size) as a PNG in WanGP's outputs folder">Screenshot</button>
                 <button id="copyImage" title="Copy the current view to the clipboard">Copy to Clipboard</button>
                 <button id="resetCamera" title="Reset camera view">Reset View</button>
@@ -1601,17 +1601,17 @@
         }
         setInterval(() => sendView(false), 500);
         const parentButton = (id) => { try { return window.parent !== window ? window.parent.document.getElementById(id) : null; } catch (error) { return null; } };
-        if (!parentButton('stereo3d-save-picture') && window.parent === window) document.getElementById('save3d').style.display = 'none';  // full screen page: no panel
+        if (!parentButton('stereo3d-viewer-save-picture') && window.parent === window) document.getElementById('save3d').style.display = 'none';  // full screen page: no panel
         document.getElementById('save3d').addEventListener('click', async () => {
             if (!currentSplat) { showToast('Nothing to save yet', true); return; }
-            await sendView(true);
-            const button = parentButton('stereo3d-save-picture');
+            await Promise.all([sendView(true), settingsPanel.flush()]);  // the export reads the camera and the Display mode
+            const button = parentButton('stereo3d-viewer-save-picture');
             if (!button) { showToast("Use Save the Final Picture in the Stereo 3D Studio panel", true); return; }
             button.click();
-            showToast('Saving the final picture: progress in the panel on the left');
+            showToast(`Saving the final picture (${settingsPanel.displayLabel()}): progress in the panel on the left`);
         });
         document.getElementById('copyImage').addEventListener('click', copyImageToClipboard);
-        new window.Stereo3D.SettingsPanel(document.getElementById('stereoControls'), (values) => {
+        const settingsPanel = new window.Stereo3D.SettingsPanel(document.getElementById('stereoControls'), (values) => {
             const displayChanged = values.display !== stereoSettings.display;
             stereoSettings = { ...values };
             updateRig();

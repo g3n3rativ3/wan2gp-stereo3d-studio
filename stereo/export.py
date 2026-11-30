@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .render import FORMAT_SUFFIX, FORMATS, StereoSettings, compose, frame_scale, output_size, render_pair, splat_depth_range, splat_from_ply, splat_from_spz, stereo_rig, view_matrix
+from .render import FORMAT_SUFFIX, FORMATS, StereoSettings, frame_scale, output_size, render_formats, splat_depth_range, splat_from_ply, splat_from_spz, stereo_rig, view_matrix
 
 
 def log(message: str) -> None:
@@ -62,7 +62,7 @@ def export_image(ply_path, info: dict, settings: StereoSettings, formats, out_di
     status(f"Rendering the left and right views ({out_w}x{out_h}{', viewer camera' if view is not None else ''})")
     started = time.time()
     with torch.no_grad():
-        left, right = render_pair(splat, rig, out_w, out_h, _hex_to_rgb(background), abort_check=abort_check, view=view)
+        pictures = render_formats(splat, rig, formats, out_w, out_h, settings, _hex_to_rgb(background), abort_check=abort_check, view=view)
     del splat
     from PIL import Image
     out_dir = Path(out_dir)
@@ -70,7 +70,7 @@ def export_image(ply_path, info: dict, settings: StereoSettings, formats, out_di
     files = []
     for fmt in formats:
         path = _unique(out_dir / f"{stem}_{FORMAT_SUFFIX[fmt]}.png")
-        Image.fromarray(compose(left, right, fmt, settings)).save(path, optimize=False, compress_level=4)
+        Image.fromarray(pictures[fmt]).save(path, optimize=False, compress_level=4)
         files.append(str(path))
     log(f"{len(files)} picture(s) in {time.time() - started:.1f}s, baseline {rig.baseline * 1000:.1f} mm, screen at {rig.convergence:.2f} m, zoom {rig.zoom:.3f}")
     return {"files": files, "rig": rig.as_dict(), "depth_range": [near, far], "size": [out_w, out_h], "viewer_camera": view is not None}
@@ -188,10 +188,10 @@ def export_sequence(sequence_dir, settings: StereoSettings, formats, out_dir, st
                 status(f"Rendering the 3D video: frame {index + 1}/{len(frames)}")
             splat = splat_from_spz((sequence_dir / "frames" / name).read_bytes(), manifest, device, frame_scale(manifest, index))
             with torch.no_grad():
-                left, right = render_pair(splat, rig, out_w, out_h, background_rgb, abort_check=abort_check, view=view)
+                pictures = render_formats(splat, rig, formats, out_w, out_h, settings, background_rgb, abort_check=abort_check, view=view)
             del splat
             for fmt, writer in writers.items():
-                writer.write(compose(left, right, fmt, settings))
+                writer.write(pictures[fmt])
         for writer in writers.values():
             writer.close()
         finished = True

@@ -38,10 +38,10 @@ Two steps: **build the 3D scene** (a splat, kept in the plugin's folder, preview
    - **Colours** (anaglyph method) and **Cyan on the left** (for glasses with the cyan filter on the left eye).
 
    Orbit, pan and zoom with the mouse. **Screenshot** saves what is on screen, at the viewer's size.
-3. **Final Picture / Video**: choose the formats (anaglyph, side by side full width, half width for 3D TVs, cross-eyed), the size and the video quality, then click **Save Final Picture / Save Final Video** in the viewer (or **Save the Final Picture / Video** in the panel). The scene shown in the viewer is rendered again at full quality, every frame for a video, with the viewer's 3D settings and, with *From the Viewer's Camera* ticked (the default), its camera. SHARP does not run again. With *Also Save the Final Picture / Video Right After Building the 3D Scene* ticked (the default), this is also done automatically after step 1, from the original camera.
+3. **Final Picture / Video**: click **Save Final Picture / Save Final Video** in the viewer: it saves in the viewer's **Display** mode (anaglyph, side by side, cross-eyed, or *Mono*: a normal 2D picture / video from that camera). The panel's **Save the Final Picture / Video** buttons (and the automatic save) use the formats ticked in *Final Formats* instead: anaglyph, side by side full width, half width for 3D TVs, cross-eyed, mono, several at once if you like. The size and the video quality are set in the panel. The scene shown in the viewer is rendered again at full quality, every frame for a video, with the viewer's 3D settings and, with *From the Viewer's Camera* ticked (the default), its camera. SHARP does not run again. With *Also Save the Final Picture / Video Right After Building the 3D Scene* ticked (the default), this is also done automatically after step 1, from the original camera.
 
 Files:
-- Final pictures / videos go to WanGP's outputs folders: pictures to the *image* outputs folder, videos to the main one. They are named `stereo3d_<date>_<name>_anaglyph.png / _sbs / _hsbs / _crosseyed`.
+- Final pictures / videos go to WanGP's outputs folders: pictures to the *image* outputs folder, videos to the main one. They are named `stereo3d_<date>_<name>_anaglyph.png / _sbs / _hsbs / _crosseyed / _2d`.
 - The 3D scenes (splats, intermediate files) stay in `<3D outputs>/stereo3d_studio/`:
   - pictures: `sharp_<date>_<name>.ply`, plus a `.json` sidecar with the camera and the depth range;
   - videos: `video_<date>_<name>/` (`manifest.json` and `frames/*.spz`).

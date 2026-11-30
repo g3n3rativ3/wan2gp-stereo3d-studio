@@ -56,7 +56,7 @@
   <div id="stereoControls"></div>
   <div class="row">
     <button id="reset" title="Back to the original camera">Reset View</button>
-    <button id="save3d" title="Render the final video (every frame) at full quality from this camera, with these 3D settings and the source's sound, into WanGP's outputs folder (formats chosen in the panel)">Save Final Video</button>
+    <button id="save3d" title="Render the final video (every frame) at full quality from this camera, in the Display mode chosen above (anaglyph, side by side, cross-eyed, or mono: a normal video), with these 3D settings and the source's sound, into WanGP's outputs folder">Save Final Video</button>
     <button id="save" title="Save the frame on screen (anaglyph, side by side or mono, at the player's size) as a PNG in WanGP's outputs folder">Screenshot</button>
     <label>Background <input type="color" id="bg" value="#000000"></label>
     <span id="info" class="muted"></span>
@@ -252,7 +252,7 @@ async function loadSequence(name) {
   window.sequenceReady = true;
 }
 
-new S3D.SettingsPanel($('stereoControls'), values => {
+const settingsPanel = new S3D.SettingsPanel($('stereoControls'), values => {
   settings = {...values};
   updateRig(); layout();
 });
@@ -279,11 +279,11 @@ if (window.parent === window) $('save3d').style.display = 'none';  // full scree
 $('save3d').onclick = async () => {
   if (!manifest) { toast('Nothing to save yet'); return; }
   togglePlay(false);
-  await sendView(true);
-  const button = parentButton('stereo3d-save-video');
+  await Promise.all([sendView(true), settingsPanel.flush()]);  // the export reads the camera and the Display mode
+  const button = parentButton('stereo3d-viewer-save-video');
   if (!button) { toast('Use Save the Final Video in the Stereo 3D Studio panel'); return; }
   button.click();
-  toast('Saving the final video: progress in the panel on the left');
+  toast(`Saving the final video (${settingsPanel.displayLabel()}): progress in the panel on the left`);
 };
 $('bg').oninput = event => { background = event.target.value; scene.background = new THREE.Color(background); stage.style.setProperty('--bg', background); dirty = true; };
 controls.addEventListener('change', () => { dirty = true; });

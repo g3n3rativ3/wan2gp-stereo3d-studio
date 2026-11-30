@@ -1,7 +1,7 @@
 {
   "name": "Stereo 3D Studio",
   "author": "WanGP port of Well-Made/ComfyUI-SHARP-Gaussian-Stereo (Apple SHARP), with Apple Depth Pro 2 for videos",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "3D pictures and videos for red / cyan anaglyph glasses (and side-by-side viewers): each picture or video frame becomes a 3D Gaussian Splat (Apple SHARP; for videos the focal length is estimated by Apple Depth Pro 2 or given by hand), a left and a right view are rendered from it and exported as anaglyph or side-by-side PNG / MP4 in WanGP's outputs. Interactive stereo preview with camera moves. The models are downloaded automatically into WanGP's checkpoints folder.",
   "type": "app",
   "date": "2026-11-28",

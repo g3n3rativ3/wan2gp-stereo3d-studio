@@ -24,7 +24,7 @@ from shared.utils.process_locks import acquire_GPU_ressources, release_GPU_resso
 from .sharp_engine import CHECKPOINT_RELPATH, DEFAULT_FOCAL_MM, OffloadHandle, SharpEngine, download_def, load_rgb, locate_checkpoint, log
 from .stereo.anaglyph import METHOD_LABELS, METHODS
 from .stereo.export import export_image, export_sequence
-from .stereo.render import FORMAT_LABELS, FORMATS, StereoSettings
+from .stereo.render import DISPLAY_FORMAT, FORMAT_LABELS, FORMATS, StereoSettings
 from .video.video_engine import DepthPro2Engine, VideoSplatPipeline, dp2_files, dp2_ready
 from .web_app import ResultStore, create_app, safe_stem
 
@@ -108,7 +108,7 @@ OUTPUT_HELP_MD = """**3D settings**: the **3D strength**, **screen plane** and *
 
 **Two steps**: *Build the 3D Scene* makes the splat (the 3D scene, an intermediate file kept in the plugin's folder) and opens it in the viewer. *Save the Final Picture / Video* renders the anaglyph / side-by-side files into WanGP's outputs. *Also Save the Final... Right After Building* does the second step automatically, from the original camera.
 
-**Saving after adjusting the view**: move the camera in the viewer (orbit, pan, mouse wheel), tune the 3D, then click **Save Final Picture / Save Final Video** in the viewer (or here). The whole picture, or every frame of the video, is rendered again at full quality from the viewer's camera, with the source's sound. *Screenshot* in the viewer only saves what is on screen, at the viewer's size (one frame for videos). The viewer's splat size slider is a display aid and is not saved. The picture's focal length is used when SHARP builds the scene: change it, then click *Build the 3D Scene* again.
+**Saving after adjusting the view**: move the camera in the viewer (orbit, pan, mouse wheel), tune the 3D, then click **Save Final Picture / Save Final Video** in the viewer: it saves in the viewer's *Display* mode (anaglyph, side by side, cross-eyed, or *Mono*: a normal 2D picture / video from that camera). The panel's *Save the Final Picture / Video* buttons save the formats ticked in *Final Formats* instead. The whole picture, or every frame of the video, is rendered again at full quality from the viewer's camera, with the source's sound. *Screenshot* in the viewer only saves what is on screen, at the viewer's size (one frame for videos). The viewer's splat size slider is a display aid and is not saved. The picture's focal length is used when SHARP builds the scene: change it, then click *Build the 3D Scene* again.
 
 **Files** go to WanGP's outputs folders (pictures: PNG; videos: MP4 with the source's sound). Side-by-side files are for VR headsets, 3D TVs (half width) or free viewing.
 Anaglyph videos: *Compatible* (4:2:0) plays everywhere but halves the colour resolution, which adds a little colour fringing through the glasses; *4:4:4* keeps every colour pixel (play it with VLC or mpv)."""
@@ -122,7 +122,7 @@ class Stereo3DStudioPlugin(WAN2GPPlugin):
     def __init__(self):
         super().__init__()
         self.name = PlugIn_Name
-        self.version = "1.4.0"
+        self.version = "1.5.0"
         self.description = "3D pictures and videos for red / cyan anaglyph glasses (and side-by-side viewers), from Apple SHARP splats, with a stereo preview."
         self.sharp = SharpEngine()
         self.dp2 = DepthPro2Engine()
@@ -647,7 +647,8 @@ class Stereo3DStudioPlugin(WAN2GPPlugin):
                         with gr.Accordion("Help", open=False):
                             gr.Markdown(VIDEO_HELP_MD)
                 with gr.Accordion("Final Picture / Video (saved in WanGP's outputs)", open=True):
-                    formats = gr.CheckboxGroup(FORMAT_CHOICES, value=["anaglyph"], label="Final Formats")
+                    formats = gr.CheckboxGroup(FORMAT_CHOICES, value=["anaglyph"], label="Final Formats (buttons below and automatic save)",
+                                              info="The viewer's Save Final buttons save in the viewer's Display mode instead.")
                     auto_export = gr.Checkbox(value=True, label="Also Save the Final Picture / Video Right After Building the 3D Scene (original camera)")
                     with gr.Row():
                         max_height = gr.Dropdown(HEIGHT_CHOICES, value=0, label="Final Size")
@@ -656,8 +657,14 @@ class Stereo3DStudioPlugin(WAN2GPPlugin):
                         export_picture_btn = gr.Button("Save the Final Picture", variant="primary", elem_id="stereo3d-save-picture")
                         export_video_btn = gr.Button("Save the Final Video", variant="primary", elem_id="stereo3d-save-video")
                     use_view = gr.Checkbox(value=True, label="From the Viewer's Camera (position, angle, distance)")
-                    gr.Markdown("<small>Renders the scene shown in the viewer again at full quality, with the viewer's 3D settings "
-                                "(strength, screen plane, colours) and, when ticked, its camera. Same as <b>Save Final Picture / Video</b> in the viewer.</small>")
+                    # clicked by the viewers' "Save Final Picture / Video" buttons: the viewer's Display mode and camera
+                    gr.HTML("<style>.stereo3d-hidden{display:none !important;}</style>", padding=False)
+                    with gr.Row(elem_classes="stereo3d-hidden"):
+                        viewer_picture_btn = gr.Button("Save the viewer's picture", elem_id="stereo3d-viewer-save-picture")
+                        viewer_video_btn = gr.Button("Save the viewer's video", elem_id="stereo3d-viewer-save-video")
+                    gr.Markdown("<small>Renders the scene shown in the viewer again at full quality, in the formats ticked above, with the viewer's "
+                                "3D settings (strength, screen plane, colours) and, when ticked, its camera. <b>Save Final Picture / Video</b> in the viewer "
+                                "does the same in the viewer's Display mode (anaglyph, side by side, cross-eyed, or mono: a normal picture / video).</small>")
                     with gr.Accordion("Help", open=False):
                         gr.Markdown(OUTPUT_HELP_MD)
                 progress_box = WangpProgress.component(stop=True)
@@ -684,6 +691,19 @@ class Stereo3DStudioPlugin(WAN2GPPlugin):
                                                                dp2_model, video_stabilize, video_density, formats, auto_export, max_height, chroma],
                            outputs=[outputs, info, payload, splat_file], component=progress_box, hide=buttons
                            ).then(fn=None, inputs=[payload], outputs=None, js=show_js)
+        def viewer_format():
+            return DISPLAY_FORMAT.get(self.results.settings().get("display"), "anaglyph")
+
+        def viewer_save_picture(state, max_height, progress=WangpProgress()):
+            return export_current_picture(state, [viewer_format()], max_height, True, progress)
+
+        def viewer_save_video(state, max_height, chroma, progress=WangpProgress()):
+            return export_current_video(state, [viewer_format()], max_height, chroma, True, progress)
+
+        WangpProgress.bind(viewer_picture_btn.click, viewer_save_picture, inputs=[self.state, max_height], outputs=[outputs, info],
+                           component=progress_box, hide=buttons)
+        WangpProgress.bind(viewer_video_btn.click, viewer_save_video, inputs=[self.state, max_height, chroma], outputs=[outputs, info],
+                           component=progress_box, hide=buttons)
         WangpProgress.bind(export_picture_btn.click, export_current_picture, inputs=[self.state, formats, max_height, use_view], outputs=[outputs, info],
                            component=progress_box, hide=buttons)
         WangpProgress.bind(export_video_btn.click, export_current_video, inputs=[self.state, formats, max_height, chroma, use_view], outputs=[outputs, info],

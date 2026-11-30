@@ -28,14 +28,17 @@ import torch.nn.functional as F
 from .anaglyph import anaglyph, linear_to_srgb, srgb_to_linear
 
 SH_C0 = 0.28209479177387814
-FORMATS = ("anaglyph", "sbs", "sbs_half", "sbs_cross")
+FORMATS = ("anaglyph", "sbs", "sbs_half", "sbs_cross", "mono")
 FORMAT_LABELS = {
     "anaglyph": "Anaglyph red / cyan",
     "sbs": "Side by side, full width (VR headsets, parallel viewing)",
     "sbs_half": "Side by side, half width (3D TVs / projectors)",
     "sbs_cross": "Side by side, cross-eyed",
+    "mono": "Mono (2D: a normal picture / video, from the camera)",
 }
-FORMAT_SUFFIX = {"anaglyph": "anaglyph", "sbs": "sbs", "sbs_half": "hsbs", "sbs_cross": "crosseyed"}
+FORMAT_SUFFIX = {"anaglyph": "anaglyph", "sbs": "sbs", "sbs_half": "hsbs", "sbs_cross": "crosseyed", "mono": "2d"}
+# the viewers' Display modes -> the format a viewer's "Save Final" button saves
+DISPLAY_FORMAT = {"anaglyph": "anaglyph", "sbs": "sbs", "sbs_cross": "sbs_cross", "mono": "mono"}
 STATS_SIZE = 192
 
 
@@ -332,6 +335,32 @@ def render_pair(splat: Splat, rig: Rig, out_w: int, out_h: int, background=(0.0,
         linear = rgb * alpha[..., None] + back * (1 - alpha[..., None])
         views.append(linear_to_srgb(linear))
     return views[0], views[1]
+
+
+def render_mono(splat: Splat, out_w: int, out_h: int, background=(0.0, 0.0, 0.0), backend: str = "auto", view=None) -> torch.Tensor:
+    """The plain (2D) view from the camera itself, display sRGB (H, W, 3) in 0..1: no eye offset, screen shift or edge zoom."""
+    scale_x, scale_y = out_w / splat.width, out_h / splat.height
+    back = srgb_to_linear(torch.tensor(background, dtype=torch.float32, device=splat.means.device))
+    rgb, alpha = rasterize(splat, 0.0, splat.fx * scale_x, splat.fy * scale_y, splat.cx * scale_x, splat.cy * scale_y, out_w, out_h, backend, view)
+    return linear_to_srgb(rgb * alpha[..., None] + back * (1 - alpha[..., None]))
+
+
+def render_formats(splat: Splat, rig: Rig, formats, out_w: int, out_h: int, settings: StereoSettings, background=(0.0, 0.0, 0.0),
+                   abort_check=None, view=None) -> dict:
+    """{format: picture (H, W', 3) uint8 numpy} for the requested formats; each view is rendered once."""
+    pictures = {}
+    stereo = [fmt for fmt in formats if fmt != "mono"]
+    if stereo:
+        left, right = render_pair(splat, rig, out_w, out_h, background, abort_check=abort_check, view=view)
+        for fmt in stereo:
+            pictures[fmt] = compose(left, right, fmt, settings)
+        del left, right
+    if "mono" in formats:
+        if abort_check is not None:
+            abort_check()
+        center = render_mono(splat, out_w, out_h, background, view=view)
+        pictures["mono"] = (center.clamp(0, 1) * 255.0 + 0.5).to(torch.uint8).cpu().numpy()
+    return pictures
 
 
 def compose(left: torch.Tensor, right: torch.Tensor, fmt: str, settings: StereoSettings):

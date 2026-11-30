@@ -240,9 +240,18 @@ void main() {
 
         _save() {
             clearTimeout(this._timer);
-            this._timer = setTimeout(() => {
-                fetch('api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.values) }).catch(() => {});
-            }, 250);
+            this._timer = setTimeout(() => this.flush(), 250);
+        }
+
+        /** Send the settings now (before an export that uses them). */
+        flush() {
+            clearTimeout(this._timer);
+            return fetch('api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.values) }).catch(() => {});
+        }
+
+        /** Short name of the current Display mode, for messages. */
+        displayLabel() {
+            return ({ anaglyph: 'anaglyph', sbs: 'side by side', sbs_cross: 'cross-eyed side by side', mono: 'mono (2D)' })[this.values.display] || this.values.display;
         }
     }
 

@@ -1,0 +1,17 @@
+{
+  "name": "Stereo 3D Studio",
+  "author": "WanGP port of Well-Made/ComfyUI-SHARP-Gaussian-Stereo (Apple SHARP), with Apple Depth Pro 2 for videos",
+  "version": "1.4.0",
+  "description": "3D pictures and videos for red / cyan anaglyph glasses (and side-by-side viewers): each picture or video frame becomes a 3D Gaussian Splat (Apple SHARP; for videos the focal length is estimated by Apple Depth Pro 2 or given by hand), a left and a right view are rendered from it and exported as anaglyph or side-by-side PNG / MP4 in WanGP's outputs. Interactive stereo preview with camera moves. The models are downloaded automatically into WanGP's checkpoints folder.",
+  "type": "app",
+  "date": "2026-11-28",
+  "wan2gp_version": "",
+  "url": "",
+  "app_url": "/stereo3d-studio",
+  "fullscreen": true,
+  "info_card": {
+    "tagline": "3D Pictures and Videos for Red / Cyan Glasses",
+    "description": "Turn a picture or a video into real 3D: anaglyph red / cyan (Dubois colours) or side by side for VR headsets and 3D TVs. Preview it in 3D with your glasses on, move the camera, tune the depth and the screen plane, then save the 3D files.",
+    "details": "Downloads SHARP (2.7 GB) and, when used for videos, Depth Pro 2 (3.6 GB) on first use · about 8-10 GB of VRAM · Weights for non-commercial / research use only"
+  }
+}

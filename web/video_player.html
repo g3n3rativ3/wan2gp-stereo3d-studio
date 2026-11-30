@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<!-- Stereo 3D Studio video player: plays a sequence of per-frame 3D Gaussian Splats (.spz, one per video frame) with
+     Spark (World Labs, MIT, vendored by WanGP) and three.js (MIT). Each frame keeps the original camera; the viewer's
+     orbit / pan / zoom moves relative to it. Stereo: two parallel eye renders composited by js/stereo-compositor.js
+     (anaglyph red / cyan or side by side), with the same rig and settings as the plugin's video exports. -->
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Stereo 3D Studio Video Player</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #ddd; font: 12px system-ui, sans-serif; overflow: hidden; }
+  #stage { position: absolute; inset: 0 0 var(--controls-height, 124px) 0; display: flex; align-items: center; justify-content: center; background: var(--bg, #000); }
+  #canvas { display: block; }
+  #stage.stereo #canvas { position: absolute; opacity: 0; }
+  #composite { display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+  #stage.stereo #composite { display: block; }
+  #overlay { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; }
+  #overlay .bar { width: 320px; height: 6px; background: #333; border-radius: 3px; margin: 10px auto 0; overflow: hidden; }
+  #overlay .bar div { height: 100%; width: 0; background: #4aa3ff; }
+  #toast { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); background: rgba(20,20,20,.92); border: 1px solid #444;
+           border-radius: 4px; padding: 5px 12px; opacity: 0; transition: opacity .25s; pointer-events: none; }
+  #toast.visible { opacity: 1; }
+  #controls { position: absolute; left: 0; right: 0; bottom: 0; background: #1b1b1b; border-top: 1px solid #333;
+              box-sizing: border-box; padding: 7px 14px; display: flex; flex-direction: column; gap: 6px; }
+  .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  button { background: #2c2c2c; color: #eee; border: 1px solid #444; border-radius: 4px; padding: 3px 10px; cursor: pointer; font: inherit; }
+  button:hover { background: #383838; }
+  #timeline { flex: 1; min-width: 200px; }
+  label { display: flex; align-items: center; gap: 5px; }
+  select { background: #2c2c2c; color: #eee; border: 1px solid #444; border-radius: 3px; font: inherit; }
+  .muted { color: #888; }
+  #stereoControls { display: flex; flex-direction: column; gap: 6px; }
+  .s3d-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .s3d-group { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .s3d-wide { flex: 1 1 240px; }
+  .s3d-wide input[type=range] { flex: 1 1 120px; max-width: 260px; min-width: 60px; }
+  .s3d-value { min-width: 40px; color: #888; font: 11px monospace; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="canvas"></canvas><canvas id="composite"></canvas>
+  <div id="overlay"><div id="overlayText">Loading the sequence...</div><div class="bar"><div id="overlayBar"></div></div></div>
+  <div id="toast"></div>
+</div>
+<div id="controls">
+  <div class="row">
+    <button id="play" title="Play / pause (space)">&#9654; Play</button>
+    <button id="prev" title="Previous frame (left arrow)">&#9664;&#9664;</button>
+    <button id="next" title="Next frame (right arrow)">&#9654;&#9654;</button>
+    <input type="range" id="timeline" min="0" max="0" value="0" step="1">
+    <span id="frameLabel" class="muted">0 / 0</span>
+    <label title="Playback speed">Speed <select id="speed"><option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option></select></label>
+    <label><input type="checkbox" id="loop" checked> Loop</label>
+  </div>
+  <div id="stereoControls"></div>
+  <div class="row">
+    <button id="reset" title="Back to the original camera">Reset View</button>
+    <button id="save3d" title="Render the final video (every frame) at full quality from this camera, with these 3D settings and the source's sound, into WanGP's outputs folder (formats chosen in the panel)">Save Final Video</button>
+    <button id="save" title="Save the frame on screen (anaglyph, side by side or mono, at the player's size) as a PNG in WanGP's outputs folder">Screenshot</button>
+    <label>Background <input type="color" id="bg" value="#000000"></label>
+    <span id="info" class="muted"></span>
+  </div>
+</div>
+<script src="./js/stereo-compositor.js"></script>
+<script type="module">
+const params = new URLSearchParams(location.search);
+const SPARK = './vendor/spark/';
+const [THREE, {SparkRenderer, SplatMesh}, {OrbitControls}] = await Promise.all([
+  import(SPARK + 'three.module.js'), import(SPARK + 'spark.module.min.js'), import(SPARK + 'OrbitControls.js')]);
+const S3D = window.Stereo3D;
+
+const $ = id => document.getElementById(id);
+let manifest = null, meshes = [], current = -1, playing = false, lastTime = 0, accumulator = 0, dirty = true;
+let settings = {...S3D.DEFAULTS}, rig = null, background = '#000000';
+const stage = $('stage'), canvas = $('canvas'), compositeCanvas = $('composite');
+const renderer = new THREE.WebGLRenderer({canvas, antialias: false});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+let compositor = null;
+try { compositor = new S3D.Compositor(compositeCanvas); } catch (error) { console.error('[Stereo 3D Studio] compositor:', error); }
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(background);
+const spark = new SparkRenderer({renderer, onDirty: () => { dirty = true; }});  // redraw when Spark's asynchronous sort is done
+scene.add(spark);
+// The splats are in the OpenCV camera frame of each video frame (x right, y down, z forward): turn them into three.js'
+// frame (y up, looking down -z) once, with a half turn about x. Distances are unchanged (metres).
+const root = new THREE.Group();
+root.quaternion.set(1, 0, 0, 0);
+scene.add(root);
+const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 1000);
+const eye = new THREE.PerspectiveCamera(40, 1, 0.01, 1000);
+const controls = new OrbitControls(camera, stage);  // the whole stage: in stereo the eye canvas is hidden under the compositor
+controls.enableDamping = false;
+// SHARP-style small moves: finer than OrbitControls' defaults
+controls.rotateSpeed = 0.35; controls.zoomSpeed = 0.6; controls.panSpeed = 0.5;
+const state = {width: 16, height: 9, depth: 3, focal: 10};
+
+function stereo() { return settings.display !== 'mono' && !!compositor; }
+
+function updateRig() {
+  if (!manifest) { rig = null; return; }
+  const range = manifest.depth_range || [state.depth * 0.5, state.depth * 3];
+  rig = S3D.computeRig(range, state.focal, state.width, settings);
+}
+
+function setFrame(index) {
+  if (!meshes.length) return;
+  index = Math.max(0, Math.min(meshes.length - 1, index));
+  if (!meshes[index]) return;  // not loaded yet
+  if (current >= 0 && meshes[current]) meshes[current].visible = false;
+  meshes[index].visible = true;
+  current = index;
+  $('timeline').value = index;
+  $('frameLabel').textContent = `${index + 1} / ${manifest.frames.length}`;
+  dirty = true;
+}
+
+function layout() {
+  // keep the video's aspect ratio (two of them side by side for the side-by-side displays), centred in the stage
+  document.documentElement.style.setProperty('--controls-height', `${$('controls').offsetHeight}px`);
+  const sbs = stereo() && settings.display !== 'anaglyph';
+  const aspect = state.width / state.height * (sbs ? 2 : 1);
+  const w = stage.clientWidth, h = stage.clientHeight;
+  let cw = w, ch = Math.round(w / aspect);
+  if (ch > h) { ch = h; cw = Math.round(h * aspect); }
+  const eyeWidth = sbs ? Math.round(cw / 2) : cw;
+  renderer.setSize(Math.max(1, eyeWidth), Math.max(1, ch), true);
+  compositeCanvas.style.width = `${cw}px`; compositeCanvas.style.height = `${ch}px`;
+  stage.classList.toggle('stereo', stereo());
+  dirty = true;
+}
+
+function resetView() {
+  const fovY = 2 * Math.atan(state.height / (2 * state.focal)) * 180 / Math.PI;
+  camera.fov = eye.fov = fovY;
+  camera.aspect = eye.aspect = state.width / state.height;
+  camera.position.set(0, 0, 0);
+  controls.target.set(0, 0, -state.depth);  // orbit around the subject
+  camera.up.set(0, 1, 0);
+  camera.lookAt(controls.target);
+  camera.updateProjectionMatrix(); eye.updateProjectionMatrix();
+  controls.update();
+  dirty = true;
+}
+
+function render() {
+  if (!stereo()) {
+    renderer.render(scene, camera);
+    return;
+  }
+  // two parallel eyes, b / 2 to each side along the camera's right axis; the compositor shifts them (screen plane)
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+  const baseline = rig ? rig.baseline : 0;
+  [-1, 1].forEach((side, index) => {
+    eye.position.copy(camera.position).addScaledVector(right, side * baseline / 2);
+    eye.quaternion.copy(camera.quaternion);
+    eye.fov = camera.fov; eye.aspect = camera.aspect; eye.zoom = camera.zoom;
+    eye.updateProjectionMatrix();
+    eye.updateMatrixWorld();
+    renderer.render(scene, eye);
+    compositor.upload(index, canvas);  // same task as the render: the drawing buffer is still there
+  });
+  compositor.draw(settings.display, settings, rig, S3D.hexToRgb(background));
+}
+
+function loop(now) {
+  requestAnimationFrame(loop);
+  if (playing && manifest) {
+    const dt = lastTime ? (now - lastTime) / 1000 : 0;
+    accumulator += dt * manifest.fps * Number($('speed').value);
+    if (accumulator >= 1) {
+      const steps = Math.floor(accumulator);
+      accumulator -= steps;
+      let next = current + steps;
+      if (next >= meshes.length) {
+        if ($('loop').checked) next %= meshes.length;
+        else { next = meshes.length - 1; togglePlay(false); }
+      }
+      if (meshes[next]) setFrame(next);  // a frame still loading: wait for it
+    }
+  }
+  lastTime = now;
+  // Spark sorts asynchronously: keep drawing a little while after each change
+  if (dirty || playing) { render(); dirty = playing; }
+}
+
+function togglePlay(force) {
+  playing = typeof force === 'boolean' ? force : !playing;
+  $('play').innerHTML = playing ? '&#10074;&#10074; Pause' : '&#9654; Play';
+  accumulator = 0; lastTime = 0;
+}
+
+let toastTimer = null;
+function toast(text) {
+  $('toast').textContent = text; $('toast').classList.add('visible');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('visible'), 3500);
+}
+
+async function saveView() {
+  if (!manifest) return;
+  try {
+    render();  // and read the picture in the same task
+    let source = compositeCanvas;
+    if (!stereo()) {
+      source = document.createElement('canvas');
+      source.width = canvas.width; source.height = canvas.height;
+      source.getContext('2d').drawImage(canvas, 0, 0);
+    }
+    const image = source.toDataURL('image/png');
+    const response = await fetch('api/screenshot', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({image, display: stereo() ? settings.display : 'mono', source: `${manifest.source}_f${current + 1}`})});
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.detail || `HTTP ${response.status}`);
+    toast(`Saved ${result.name}`);
+  } catch (error) {
+    toast('Could not save the view: ' + error.message);
+  }
+}
+
+async function loadSequence(name) {
+  const response = await fetch(name ? `api/sequence/${encodeURIComponent(name)}` : 'api/sequences/latest', {cache: 'no-store'});
+  if (!response.ok) { $('overlayText').textContent = 'No video scene yet: build one in the Video tab.'; return; }
+  manifest = await response.json();
+  Object.assign(state, {width: manifest.width, height: manifest.height, focal: manifest.focal_px, depth: manifest.median_depth || 3});
+  meshes = new Array(manifest.frames.length).fill(null);
+  $('timeline').max = manifest.frames.length - 1;
+  $('info').textContent = `${manifest.source} · ${manifest.frames.length} frames @ ${Number(manifest.fps).toFixed(2).replace(/\.00$/, '')} fps · ${manifest.gaussians_per_frame.toLocaleString()} Gaussians/frame`;
+  updateRig(); layout(); resetView();
+  let loaded = 0;
+  const queue = manifest.frames.map((file, index) => ({file, index}));
+  async function worker() {
+    while (queue.length) {
+      const {file, index} = queue.shift();
+      const bytes = new Uint8Array(await (await fetch(`${manifest.url}${file}`)).arrayBuffer());
+      const mesh = new SplatMesh({fileBytes: bytes, fileName: file});
+      await mesh.initialized;
+      // "smoothed" scale mode: each frame scaled about its camera (the origin) by its factor, as in the exports
+      const scale = Number(manifest.frame_scales?.[index]) || 1;
+      if (scale !== 1) mesh.scale.setScalar(scale);
+      mesh.visible = false;
+      root.add(mesh);
+      meshes[index] = mesh;
+      loaded += 1;
+      $('overlayText').textContent = `Loading frame ${loaded} / ${manifest.frames.length}`;
+      $('overlayBar').style.width = `${100 * loaded / manifest.frames.length}%`;
+      if (index === 0) setFrame(0);
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]);
+  $('overlay').style.display = 'none';
+  if (current < 0) setFrame(0);
+  window.sequenceReady = true;
+}
+
+new S3D.SettingsPanel($('stereoControls'), values => {
+  settings = {...values};
+  updateRig(); layout();
+});
+$('play').onclick = () => togglePlay();
+$('prev').onclick = () => { togglePlay(false); setFrame(current - 1); };
+$('next').onclick = () => { togglePlay(false); setFrame(current + 1); };
+$('timeline').oninput = event => { togglePlay(false); setFrame(Number(event.target.value)); };
+$('reset').onclick = resetView;
+$('save').onclick = saveView;
+// The player's camera, sent to the plugin so that "Save Final Video" renders every frame from it (three.js world-to-camera;
+// the plugin turns it back into the frames' OpenCV axes).
+let lastViewSent = '';
+async function sendView(force = false) {
+  if (!manifest) return;
+  camera.updateMatrixWorld();
+  const body = JSON.stringify({kind: 'sequence', name: manifest.name, pose: {view: Array.from(camera.matrixWorldInverse.elements), convention: 'three'}});
+  if (!force && body === lastViewSent) return;
+  lastViewSent = body;
+  try { await fetch('api/view', {method: 'POST', headers: {'Content-Type': 'application/json'}, body}); } catch (error) { lastViewSent = ''; }
+}
+setInterval(() => sendView(false), 500);
+const parentButton = id => { try { return window.parent !== window ? window.parent.document.getElementById(id) : null; } catch (error) { return null; } };
+if (window.parent === window) $('save3d').style.display = 'none';  // full screen page: no panel
+$('save3d').onclick = async () => {
+  if (!manifest) { toast('Nothing to save yet'); return; }
+  togglePlay(false);
+  await sendView(true);
+  const button = parentButton('stereo3d-save-video');
+  if (!button) { toast('Use Save the Final Video in the Stereo 3D Studio panel'); return; }
+  button.click();
+  toast('Saving the final video: progress in the panel on the left');
+};
+$('bg').oninput = event => { background = event.target.value; scene.background = new THREE.Color(background); stage.style.setProperty('--bg', background); dirty = true; };
+controls.addEventListener('change', () => { dirty = true; });
+window.addEventListener('resize', layout);
+new ResizeObserver(layout).observe(stage);
+window.addEventListener('keydown', event => {
+  if (event.target.tagName === 'INPUT' && event.target.type !== 'range') return;
+  if (event.target.tagName === 'SELECT') return;
+  if (event.code === 'Space') { event.preventDefault(); togglePlay(); }
+  if (event.code === 'ArrowLeft') { togglePlay(false); setFrame(current - 1); }
+  if (event.code === 'ArrowRight') { togglePlay(false); setFrame(current + 1); }
+});
+window.addEventListener('message', event => {
+  if (event.origin !== location.origin || !event.data) return;
+  if (event.data.wangpWebView === 'hidden') togglePlay(false);
+});
+window.player = {setFrame, togglePlay, get current() { return current; }, get count() { return meshes.filter(Boolean).length; },
+  get scales() { return meshes.map(mesh => mesh ? mesh.scale.x : null); }};
+layout();
+requestAnimationFrame(loop);
+loadSequence(params.get('seq'));
+</script>
+</body>
+</html>

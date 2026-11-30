@@ -56,6 +56,7 @@
   <div id="stereoControls"></div>
   <div class="row">
     <button id="reset" title="Back to the original camera">Reset View</button>
+    <button id="eject" title="Unload the video scene: the player becomes empty and its GPU memory is freed (show it again from the panel)">Eject</button>
     <button id="save3d" title="Render the final video (every frame) at full quality from this camera, in the Display mode chosen above (anaglyph, side by side, cross-eyed, or mono: a normal video), with these 3D settings and the source's sound, into WanGP's outputs folder">Save Final Video</button>
     <button id="save" title="Save the frame on screen (anaglyph, side by side or mono, at the player's size) as a PNG in WanGP's outputs folder">Screenshot</button>
     <label>Background <input type="color" id="bg" value="#000000"></label>
@@ -72,6 +73,7 @@ const S3D = window.Stereo3D;
 
 const $ = id => document.getElementById(id);
 let manifest = null, meshes = [], current = -1, playing = false, lastTime = 0, accumulator = 0, dirty = true;
+let loadToken = 0;  // a new load or Eject cancels the frames still loading
 let settings = {...S3D.DEFAULTS}, rig = null, background = '#000000';
 const stage = $('stage'), canvas = $('canvas'), compositeCanvas = $('composite');
 const renderer = new THREE.WebGLRenderer({canvas, antialias: false});
@@ -218,6 +220,7 @@ async function saveView() {
 }
 
 async function loadSequence(name) {
+  const token = ++loadToken;
   const response = await fetch(name ? `api/sequence/${encodeURIComponent(name)}` : 'api/sequences/latest', {cache: 'no-store'});
   if (!response.ok) { $('overlayText').textContent = 'No video scene yet: build one in the Video tab.'; return; }
   manifest = await response.json();
@@ -232,8 +235,10 @@ async function loadSequence(name) {
     while (queue.length) {
       const {file, index} = queue.shift();
       const bytes = new Uint8Array(await (await fetch(`${manifest.url}${file}`)).arrayBuffer());
+      if (token !== loadToken) return;  // ejected meanwhile
       const mesh = new SplatMesh({fileBytes: bytes, fileName: file});
       await mesh.initialized;
+      if (token !== loadToken) { mesh.dispose?.(); return; }
       // "smoothed" scale mode: each frame scaled about its camera (the origin) by its factor, as in the exports
       const scale = Number(manifest.frame_scales?.[index]) || 1;
       if (scale !== 1) mesh.scale.setScalar(scale);
@@ -247,6 +252,7 @@ async function loadSequence(name) {
     }
   }
   await Promise.all([worker(), worker(), worker()]);
+  if (token !== loadToken) return;
   $('overlay').style.display = 'none';
   if (current < 0) setFrame(0);
   window.sequenceReady = true;
@@ -262,6 +268,21 @@ $('next').onclick = () => { togglePlay(false); setFrame(current + 1); };
 $('timeline').oninput = event => { togglePlay(false); setFrame(Number(event.target.value)); };
 $('reset').onclick = resetView;
 $('save').onclick = saveView;
+// Eject: empty the player, free every frame's GPU memory, and tell the plugin (no reload on its own, no export of it)
+function ejectSequence() {
+  loadToken += 1;
+  togglePlay(false);
+  for (const mesh of meshes) { if (mesh) { root.remove(mesh); mesh.dispose?.(); } }
+  meshes = []; current = -1; manifest = null; rig = null; lastViewSent = '';
+  window.sequenceReady = false;
+  $('timeline').max = 0; $('timeline').value = 0; $('frameLabel').textContent = '0 / 0'; $('info').textContent = '';
+  $('overlay').style.display = ''; $('overlayBar').style.width = '0';
+  $('overlayText').innerHTML = 'Scene ejected.<br>Build a video scene, or click <b>Show the Last Video Scene in the Viewer</b> in the panel.';
+  fetch('api/eject', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({kind: 'sequence'})}).catch(() => {});
+  dirty = true;
+  toast('Video scene ejected');
+}
+$('eject').onclick = ejectSequence;
 // The player's camera, sent to the plugin so that "Save Final Video" renders every frame from it (three.js world-to-camera;
 // the plugin turns it back into the frames' OpenCV axes).
 let lastViewSent = '';

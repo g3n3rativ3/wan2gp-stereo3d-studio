@@ -70,6 +70,7 @@ class ResultStore:
         self._settings = None
         self._views = {}      # (kind, name) -> the viewer's camera for that splat / sequence
         self._viewed = {}     # kind -> the name the viewer shows
+        self._ejected = set() # kinds whose viewer was emptied with Eject (not reloaded on its own until a new scene is shown)
         self._lock = threading.Lock()
 
     @property
@@ -134,7 +135,26 @@ class ResultStore:
         with self._lock:
             self._viewed[kind] = name
             self._views[(kind, name)] = pose
+            self._ejected.discard(kind)
         return True
+
+    def eject(self, kind: str) -> bool:
+        """The viewer of this kind ("scene" or "sequence") was emptied: nothing is shown until a scene is shown again."""
+        if kind not in ("scene", "sequence"):
+            return False
+        with self._lock:
+            self._viewed.pop(kind, None)
+            self._ejected.add(kind)
+        return True
+
+    def unejected(self, kind: str) -> None:
+        """A scene of this kind is about to be shown again (Show the Last... buttons)."""
+        with self._lock:
+            self._ejected.discard(kind)
+
+    def is_ejected(self, kind: str) -> bool:
+        with self._lock:
+            return kind in self._ejected
 
     def view_of(self, kind: str, name: str) -> dict | None:
         with self._lock:
@@ -176,6 +196,7 @@ class ResultStore:
         ply_path.with_suffix(".json").write_text(json.dumps(sidecar, indent=1), encoding="utf-8")
         with self._lock:
             self._latest = ply_path.name
+            self._ejected.discard("scene")
         return self.describe(ply_path.name)
 
     def import_ply(self, path) -> dict:
@@ -200,6 +221,7 @@ class ResultStore:
                     pass
         with self._lock:
             self._latest = target.name
+            self._ejected.discard("scene")
         return self.describe(target.name)
 
     def sidecar(self, name: str) -> dict:
@@ -299,6 +321,7 @@ class ResultStore:
     def register_sequence(self, path: Path) -> dict:
         with self._lock:
             self._latest_sequence = Path(path).name
+            self._ejected.discard("sequence")
         return self.describe_sequence(Path(path).name)
 
     def latest_sequence(self) -> dict | None:
@@ -398,8 +421,20 @@ def create_app(store: ResultStore, on_screenshot=None):
             raise HTTPException(400, "Unknown splat or unusable camera")
         return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
 
+    @app.post("/api/eject")
+    async def eject(request: Request):
+        try:
+            body = await request.json()
+        except ValueError as error:
+            raise HTTPException(400, str(error))
+        if not (isinstance(body, dict) and store.eject(str(body.get("kind")))):
+            raise HTTPException(400, "kind must be scene or sequence")
+        return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+
     @app.get("/api/sequences/latest")
     def latest_sequence():
+        if store.is_ejected("sequence"):
+            raise HTTPException(404, "Ejected")
         manifest = store.latest_sequence()
         if manifest is None:
             raise HTTPException(404, "No video splat yet")
@@ -421,6 +456,8 @@ def create_app(store: ResultStore, on_screenshot=None):
 
     @app.get("/api/latest")
     def latest():
+        if store.is_ejected("scene"):
+            raise HTTPException(404, "Ejected")
         result = store.latest()
         if result is None:
             raise HTTPException(404, "No splat yet")

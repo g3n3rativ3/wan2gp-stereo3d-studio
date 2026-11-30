@@ -122,7 +122,7 @@ class Stereo3DStudioPlugin(WAN2GPPlugin):
     def __init__(self):
         super().__init__()
         self.name = PlugIn_Name
-        self.version = "1.5.0"
+        self.version = "1.6.0"
         self.description = "3D pictures and videos for red / cyan anaglyph glasses (and side-by-side viewers), from Apple SHARP splats, with a stereo preview."
         self.sharp = SharpEngine()
         self.dp2 = DepthPro2Engine()
@@ -537,6 +537,8 @@ class Stereo3DStudioPlugin(WAN2GPPlugin):
             return files, summary, json.dumps(payload_data), str(target / "manifest.json")
 
         def export_current_picture(state, formats, max_height, use_view, progress=WangpProgress()):
+            if self.results.is_ejected("scene"):
+                raise gr.Error("No picture scene in the viewer (ejected): build one, or click Show the Last Picture Scene in the Viewer.")
             settings = self.results.stereo_settings()
             name = self.results.viewed("scene")  # the picture the viewer shows, else the last one made
             result = (self.results.describe(name) if name else None) or self.results.latest()
@@ -554,6 +556,8 @@ class Stereo3DStudioPlugin(WAN2GPPlugin):
             return exported["files"], self._export_summary(exported, settings)
 
         def export_current_video(state, formats, max_height, chroma, use_view, progress=WangpProgress()):
+            if self.results.is_ejected("sequence"):
+                raise gr.Error("No video scene in the viewer (ejected): build one, or click Show the Last Video Scene in the Viewer.")
             settings = self.results.stereo_settings()
             name = self.results.viewed("sequence")  # the video the player shows, else the last one made
             manifest = (self.results.describe_sequence(name) if name else None) or self.results.latest_sequence()
@@ -571,6 +575,7 @@ class Stereo3DStudioPlugin(WAN2GPPlugin):
             return exported["files"], self._export_summary(exported, settings)
 
         def show_last_picture():
+            self.results.unejected("scene")
             result = self.results.latest()
             if result is None:
                 gr.Info("No picture scene yet.")
@@ -578,6 +583,7 @@ class Stereo3DStudioPlugin(WAN2GPPlugin):
             return self._payload(result)
 
         def show_last_video():
+            self.results.unejected("sequence")
             manifest = self.results.latest_sequence()
             if manifest is None:
                 gr.Info("No video scene yet.")

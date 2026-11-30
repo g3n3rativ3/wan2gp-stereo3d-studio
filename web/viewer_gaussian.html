@@ -189,6 +189,7 @@
                 <button id="screenshot" title="Save what is on screen (anaglyph, side by side or mono, at the viewer's size) as a PNG in WanGP's outputs folder">Screenshot</button>
                 <button id="copyImage" title="Copy the current view to the clipboard">Copy to Clipboard</button>
                 <button id="resetCamera" title="Reset camera view">Reset View</button>
+                <button id="ejectScene" title="Unload the scene: the viewer becomes empty (show it again from the panel)">Eject</button>
             </div>
         </div>
 
@@ -450,7 +451,26 @@
         }
 
         // One frame: both eyes (stereo) or the left one (mono), then the compositor in stereo.
+        // No scene (ejected or not loaded yet): gsplat.js would keep drawing its last splat, so clear the canvases instead.
+        function clearCanvas(target) {
+            const gl = target.getContext('webgl2') || target.getContext('webgl');
+            if (!gl) return;
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            gl.clearColor(0, 0, 0, 0);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+        }
+
         function renderOnce() {
+            if (!currentSplat) {
+                clearCanvas(canvas);
+                if (isStereoEnabled()) {
+                    clearCanvas(canvasRight);
+                    compositor.upload(0, canvas);
+                    compositor.upload(1, canvasRight);
+                    compositor.draw(stereoSettings.display, stereoSettings, null, window.Stereo3D.hexToRgb(currentBackgroundColor));
+                }
+                return;
+            }
             controls.update();
             syncStereoCameras();
             applyPendingSplatAdjustments();
@@ -1602,6 +1622,26 @@
         setInterval(() => sendView(false), 500);
         const parentButton = (id) => { try { return window.parent !== window ? window.parent.document.getElementById(id) : null; } catch (error) { return null; } };
         if (!parentButton('stereo3d-viewer-save-picture') && window.parent === window) document.getElementById('save3d').style.display = 'none';  // full screen page: no panel
+        // Eject: empty the viewer (and free the splat), and tell the plugin, so that the scene is not reloaded on its own
+        // and the panel's Save buttons do not export a scene that is no longer shown.
+        function ejectScene() {
+            if (scene.objects) while (scene.objects.length > 0) scene.removeObject(scene.objects[0]);
+            if (sceneRight.objects) while (sceneRight.objects.length > 0) sceneRight.removeObject(sceneRight.objects[0]);
+            currentSplat = null; currentSplatRight = null;
+            originalPositions = null; originalPositionsRight = null; originalScales = null; originalScalesRight = null;
+            originalRotations = null; originalRotationsRight = null;
+            pendingLeftAdjustment = false; pendingRightAdjustment = false;
+            currentSourceName = ''; currentDepthRange = null; currentRig = null; nativeWidth = 0; nativeFx = 0;
+            isResolutionLocked = false; lastViewSent = '';
+            const hint = document.getElementById('hint');
+            hint.innerHTML = 'Scene ejected.<br>Build a 3D scene, or click <b>Show the Last Picture Scene in the Viewer</b> in the panel.';
+            hint.classList.remove('hidden');
+            fetch('api/eject', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'scene' }) }).catch(() => {});
+            window.dispatchEvent(new Event('resize'));
+            showToast('Scene ejected');
+        }
+        document.getElementById('ejectScene').addEventListener('click', ejectScene);
+
         document.getElementById('save3d').addEventListener('click', async () => {
             if (!currentSplat) { showToast('Nothing to save yet', true); return; }
             await Promise.all([sendView(true), settingsPanel.flush()]);  // the export reads the camera and the Display mode
